@@ -29,10 +29,44 @@ func TestParseDERLengthLongForm(t *testing.T) {
 	assert.Equal(t, 4, hdrLen)
 }
 
+func TestParseDERLengthWidthsIgnoreTrailingBytes(t *testing.T) {
+	testCases := []struct {
+		name    string
+		data    []byte
+		content int
+		header  int
+	}{
+		{name: "one byte", data: []byte{0x30, 0x81, 0x05, 0xff}, content: 5, header: 3},
+		{name: "two bytes", data: []byte{0x30, 0x82, 0x01, 0x00, 0xff}, content: 256, header: 4},
+		{name: "three bytes", data: []byte{0x30, 0x83, 0x00, 0x01, 0x00, 0xff}, content: 256, header: 5},
+		{name: "four bytes", data: []byte{0x30, 0x84, 0x00, 0x00, 0x01, 0x00, 0xff}, content: 256, header: 6},
+	}
+	for _, tc := range testCases {
+		t.Run(tc.name, func(t *testing.T) {
+			contentLen, hdrLen := parseDERLength(tc.data)
+			assert.Equal(t, tc.content, contentLen)
+			assert.Equal(t, tc.header, hdrLen)
+		})
+	}
+}
+
 func TestParseDERLengthTruncated(t *testing.T) {
 	contentLen, hdrLen := parseDERLength([]byte{0x30})
 	assert.Equal(t, 0, contentLen)
 	assert.Equal(t, 0, hdrLen)
+}
+
+func TestParseDERLengthTruncatedLongForm(t *testing.T) {
+	testCases := [][]byte{
+		{0x30, 0x81},
+		{0x30, 0x82, 0x01},
+		{0x30, 0x84, 0x01, 0x00, 0x00},
+	}
+	for _, data := range testCases {
+		contentLen, hdrLen := parseDERLength(data)
+		assert.Equal(t, 0, contentLen)
+		assert.Equal(t, 0, hdrLen)
+	}
 }
 
 func TestParseDERLengthIndefinite(t *testing.T) {
@@ -46,6 +80,18 @@ func TestParseDERLengthTooLarge(t *testing.T) {
 	// length > 1 MiB → rejected by sanity cap
 	// 0x83 0x10 0x00 0x01 = 1 048 577
 	contentLen, hdrLen := parseDERLength([]byte{0x30, 0x83, 0x10, 0x00, 0x01})
+	assert.Equal(t, 0, contentLen)
+	assert.Equal(t, 0, hdrLen)
+}
+
+func TestParseDERLengthAtLimit(t *testing.T) {
+	contentLen, hdrLen := parseDERLength([]byte{0x30, 0x84, 0x00, 0x10, 0x00, 0x00})
+	assert.Equal(t, 1<<20, contentLen)
+	assert.Equal(t, 6, hdrLen)
+}
+
+func TestParseDERLengthFourByteOverflow(t *testing.T) {
+	contentLen, hdrLen := parseDERLength([]byte{0x30, 0x84, 0xff, 0xff, 0xff, 0xff})
 	assert.Equal(t, 0, contentLen)
 	assert.Equal(t, 0, hdrLen)
 }

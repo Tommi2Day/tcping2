@@ -1,5 +1,14 @@
 # tcping2
 
+## [1.3.2 - 2026-12-12]
+### Changed
+- update dependencies
+- use Go 1.27
+### Fixed
+- return TLS connection and certificate validation errors to the CLI
+- reject unsupported STARTTLS protocols before attempting a network connection
+- safely parse long-form DER lengths, rejecting truncated or oversized values
+
 ## [1.3.1 - 2026-10-04]
 ## Changed
 - update dependencies

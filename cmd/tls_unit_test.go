@@ -302,18 +302,22 @@ func TestLeafCertNoPeerCerts(t *testing.T) {
 
 func TestTLSStartTLSInvalidProtocol(t *testing.T) {
 	t.Cleanup(resetStartTLSFlag)
-	args := []string{
-		tlsCmdName, tlsValidateCertCmdName,
-		flagAddress, tlsTestHost,
-		flagPort, tlsTestPort,
-		flagStartTLS, "ldap",
-		flagUnitTest,
-		flagDebug,
+	for _, command := range []string{tlsValidateCertCmdName, tlsShowCertCmdName} {
+		t.Run(command, func(t *testing.T) {
+			args := []string{
+				tlsCmdName, command,
+				flagAddress, "127.0.0.1",
+				flagPort, "0",
+				flagStartTLS, "ldap",
+				flagUnitTest,
+				flagDebug,
+			}
+			out, err := common.CmdRun(RootCmd, args)
+			assert.ErrorContains(t, err, "unsupported STARTTLS protocol: ldap")
+			assert.Contains(t, out, "TLS INVALID", "unsupported STARTTLS protocol should show TLS INVALID")
+			t.Log(out)
+		})
 	}
-	out, err := common.CmdRun(RootCmd, args)
-	assert.NoError(t, err, "tls command should not return a CLI error for unknown STARTTLS")
-	assert.Contains(t, out, "TLS INVALID", "unsupported STARTTLS protocol should show TLS INVALID")
-	t.Log(out)
 }
 
 // ── STARTTLS integration ──────────────────────────────────────────────────────

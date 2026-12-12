@@ -22,6 +22,7 @@ import (
 const (
 	tlsCmdName             = "tls"
 	tlsValidateCertCmdName = "validate-cert"
+	tlsShowCertCmdName     = "show-cert"
 	pemCertType            = "CERTIFICATE"
 
 	protoSMTP = "smtp"
@@ -67,7 +68,7 @@ var tlsValidateCertCmd = &cobra.Command{
 }
 
 var tlsShowCmd = &cobra.Command{
-	Use:          "show-cert",
+	Use:          tlsShowCertCmdName,
 	Aliases:      []string{"show"},
 	Short:        "Show TLS certificate details and chain",
 	Long:         "Connect to a server and display the certificate's subject, issuer, SANs, validity dates and optionally the full chain.",
@@ -120,7 +121,7 @@ func runTLSValidate(cmd *cobra.Command, args []string) error {
 	result.Valid = result.Err == nil
 	result.LogValidate()
 	log.Debugf("TLS validate done")
-	return nil
+	return result.Err
 }
 
 // runTLSShow connects and prints certificate details.
@@ -147,7 +148,7 @@ func runTLSShow(_ *cobra.Command, args []string) error {
 	result.Valid = result.Err == nil
 	result.LogShow(tlsShowChain)
 	log.Debugf("TLS show done")
-	return nil
+	return result.Err
 }
 
 // parseTLSAddress resolves the host and port from flags and args.
@@ -202,37 +203,29 @@ func tlsDial(result *TLSResult, host, port string, pool *x509.CertPool) error {
 // startTLS performs a plaintext connection then upgrades via STARTTLS.
 func startTLS(addr, proto string, cfg *tls.Config, timeout time.Duration) (*tls.Conn, error) {
 	proto = strings.ToLower(proto)
+	var negotiate func(*bufio.ReadWriter) error
+	switch proto {
+	case protoSMTP:
+		negotiate = smtpStartTLS
+	case protoIMAP:
+		negotiate = imapStartTLS
+	case protoPOP3:
+		negotiate = pop3StartTLS
+	case protoFTP:
+		negotiate = ftpStartTLS
+	default:
+		return nil, fmt.Errorf("unsupported STARTTLS protocol: %s (use %s, %s, %s, %s)", proto, protoSMTP, protoIMAP, protoPOP3, protoFTP)
+	}
+
 	conn, err := net.DialTimeout("tcp", addr, timeout)
 	if err != nil {
 		return nil, err
 	}
 
 	rw := bufio.NewReadWriter(bufio.NewReader(conn), bufio.NewWriter(conn))
-
-	switch proto {
-	case protoSMTP:
-		if err = smtpStartTLS(rw); err != nil {
-			_ = conn.Close()
-			return nil, err
-		}
-	case protoIMAP:
-		if err = imapStartTLS(rw); err != nil {
-			_ = conn.Close()
-			return nil, err
-		}
-	case protoPOP3:
-		if err = pop3StartTLS(rw); err != nil {
-			_ = conn.Close()
-			return nil, err
-		}
-	case protoFTP:
-		if err = ftpStartTLS(rw); err != nil {
-			_ = conn.Close()
-			return nil, err
-		}
-	default:
+	if err = negotiate(rw); err != nil {
 		_ = conn.Close()
-		return nil, fmt.Errorf("unsupported STARTTLS protocol: %s (use %s, %s, %s, %s)", proto, protoSMTP, protoIMAP, protoPOP3, protoFTP)
+		return nil, err
 	}
 
 	tlsConn := tls.Client(conn, cfg)
@@ -451,14 +444,22 @@ func parseDERLength(data []byte) (contentLen, hdrLen int) {
 	if numBytes == 0 || numBytes > 4 || 2+numBytes > len(data) {
 		return 0, 0
 	}
-	length := 0
-	for _, nb := range data[2 : 2+numBytes] {
-		length = (length << 8) | int(nb)
+	length := uint64(0)
+	lengthBytes := 0
+	for i, b := range data {
+		if i < 2 {
+			continue
+		}
+		length = (length << 8) | uint64(b)
+		lengthBytes++
+		if lengthBytes == numBytes {
+			break
+		}
 	}
 	if length > 1<<20 { // sanity cap: no real certificate exceeds 1 MiB
 		return 0, 0
 	}
-	return length, 2 + numBytes
+	return int(length), 2 + numBytes
 }
 
 // jksReadTrustedCert parses one trusted-certificate entry from JKS binary data at off.
